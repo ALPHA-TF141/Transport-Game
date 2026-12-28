@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="ta">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1f3a" />
+  <title>தமிழ்நாடு டிரான்ஸ்போர்ட் | Tamil Nadu Transport Simulator</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Tamil:wght@400;600;700&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <!-- Game world -->
+  <canvas id="game"></canvas>
+
+  <!-- Loading screen -->
+  <div id="loading" class="overlay show">
+    <div class="loader-box">
+      <div class="spinner"></div>
+      <div class="loading-title">தமிழ்நாடு டிரான்ஸ்போர்ட்</div>
+      <div class="loading-sub">Loading Tamil Nadu…</div>
+    </div>
+  </div>
+
+  <!-- Main menu / vehicle selection -->
+  <div id="menu" class="overlay">
+    <div class="menu-card">
+      <div class="brand">
+        <div class="brand-flag"></div>
+        <div class="brand-text">
+          <h1>தமிழ்நாடு டிரான்ஸ்போர்ட்</h1>
+          <p>Tamil Nadu Transport Simulator — Drive Truck, Bus &amp; Train</p>
+        </div>
+      </div>
+
+      <div id="vehicle-grid" class="vehicle-grid"><!-- filled by JS --></div>
+
+      <div class="menu-actions">
+        <button id="start-btn" class="btn btn-primary" disabled>தேர்ந்தெடு / SELECT VEHICLE</button>
+      </div>
+
+      <div class="hint-row">
+        <span><b>PC:</b> WASD / Arrow keys · H = Horn · M = Map · P = Pause</span>
+        <span><b>Mobile:</b> On-screen steering &amp; throttle</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- In-game HUD -->
+  <div id="hud" class="hud hidden">
+    <div class="hud-top">
+      <div class="plate" id="hud-plate">TN 01 AB 1234</div>
+      <div class="region" id="hud-region">சென்னை · Chennai</div>
+      <div class="hud-buttons">
+        <button id="map-btn" class="hud-button" aria-label="Open map" title="Map (M)">🗺</button>
+        <button id="mute-btn" class="hud-button" aria-label="Mute audio" title="Mute">🔊</button>
+        <button id="pause-btn" class="hud-button" aria-label="Pause" title="Pause (P)">Ⅱ</button>
+      </div>
+      <div class="score-box">
+        <div class="score-label">SCORE</div>
+        <div class="score-val" id="hud-score">0</div>
+      </div>
+    </div>
+    <div class="mission-bar">
+      <div id="mission" class="mission">கன்னியாகுமரியை நோக்கிப் பயணிக்கவும் · Drive to Kanyakumari</div>
+      <div id="progress" class="progress">0 / 14 STOPS</div>
+    </div>
+
+    <div class="hud-bottom">
+      <div class="gauge">
+        <canvas id="speedo" width="170" height="170"></canvas>
+        <div class="fuel-wrap">
+          <div class="fuel-label">FUEL</div>
+          <div class="fuel-bar"><div class="fuel-fill" id="hud-fuel"></div></div>
+        </div>
+      </div>
+      <div class="minimap-wrap">
+        <div class="minimap-label">தமிழ்நாடு MAP</div>
+        <canvas id="minimap" width="200" height="260"></canvas>
+      </div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+    <div class="objective" id="objective"></div>
+  </div>
+
+  <!-- Touch controls -->
+  <div id="touch" class="touch hidden">
+    <div class="touch-left">
+      <button class="tbtn t-steel" id="t-left" aria-label="steer left">◀</button>
+      <button class="tbtn t-steel" id="t-right" aria-label="steer right">▶</button>
+    </div>
+    <div class="touch-right">
+      <button class="tbtn t-brake" id="t-brake">BRAKE</button>
+      <button class="tbtn t-gas" id="t-gas">GAS</button>
+    </div>
+    <button class="tbtn t-horn" id="t-horn" aria-label="Horn">🔊</button>
+    <button class="tbtn t-pause" id="t-pause" aria-label="Pause">Ⅱ</button>
+  </div>
+
+  <!-- Pause menu -->
+  <div id="pause" class="overlay hidden">
+    <div class="menu-card small">
+      <h2>நிறுத்தப்பட்டது · Paused</h2>
+      <button id="resume-btn" class="btn btn-primary">தொடர் / RESUME</button>
+      <button id="restart-btn" class="btn">வாகனம் மாற்று / CHANGE VEHICLE</button>
+    </div>
+  </div>
+
+  <!-- Full map -->
+  <div id="map-overlay" class="overlay hidden">
+    <div class="menu-card map-card">
+      <div class="map-head">
+        <div>
+          <h2>தமிழ்நாடு வரைபடம்</h2>
+          <p>Tamil Nadu route map · M to close</p>
+        </div>
+        <button id="map-close" class="icon-btn" aria-label="Close map">×</button>
+      </div>
+      <canvas id="bigmap" width="600" height="700"></canvas>
+      <div class="map-help">Green = visited · Gold = remaining · Dashed = rail route</div>
+    </div>
+  </div>
+
+  <!-- Journey complete -->
+  <div id="win" class="overlay hidden">
+    <div class="menu-card small win-card">
+      <div class="win-emblem">✓</div>
+      <h2 id="win-title">பயணம் நிறைவு!</h2>
+      <div id="win-stats" class="win-stats"></div>
+      <button id="win-restart" class="btn btn-primary">மீண்டும் ஓட்டு / DRIVE AGAIN</button>
+      <button id="win-menu" class="btn">வாகனம் மாற்று / CHANGE VEHICLE</button>
+    </div>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
