@@ -571,3 +571,6 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.arcTo(x, y, x + w, y, r);
   ctx.closePath();
 }
+
+// The 3D renderer uses the same deterministic geometry and scenery data.
+export { hills, fields, objects };

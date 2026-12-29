@@ -4,6 +4,7 @@ import {
 } from "./config.js";
 import { roadSegs, railSegs, waterBlobs } from "./world.js";
 import { drawVehiclePreview } from "./vehicles.js";
+import { renderVehiclePreview } from "./preview3d.js";
 
 const $ = (id) => document.getElementById(id);
 const fmt = (n) => Math.max(0, Math.round(n)).toLocaleString("en-IN");
@@ -47,7 +48,11 @@ export class UI {
         <div class="vdesc">${spec.desc}</div>
         <div class="vstat"><span>MAX ${Math.round(spec.maxSpeed * SPEED_KMH)} km/h</span><span>${spec.kind === "rail" ? "RAIL ROUTE" : "ROAD ROUTE"}</span></div>`;
       const canvas = card.querySelector("canvas");
-      drawVehiclePreview(canvas.getContext("2d"), spec.id, canvas.width, canvas.height);
+      try {
+        renderVehiclePreview(canvas, spec.id);
+      } catch (_) {
+        drawVehiclePreview(canvas.getContext("2d"), spec.id, canvas.width, canvas.height);
+      }
       card.addEventListener("click", () => {
         this.select(spec.id);
         onSelect(spec.id);
@@ -103,8 +108,10 @@ export class UI {
   setTouchVisible(visible) { this.el.touch.classList.toggle("hidden", !visible); }
 
   setMuted(muted) {
-    if (this.el.mute) this.el.mute.textContent = muted ? "🔇" : "🔊";
-    if (this.el.mute) this.el.mute.title = muted ? "Unmute" : "Mute";
+    if (!this.el.mute) return;
+    this.el.mute.dataset.muted = String(muted);
+    this.el.mute.setAttribute("aria-label", muted ? "Unmute audio" : "Mute audio");
+    this.el.mute.title = muted ? "Unmute" : "Mute";
   }
 
   updateHUD(game) {
