@@ -1,20 +1,16 @@
-// main.js — game state, input, camera and the animation loop
-import {
-  CITIES, CITY_BY_ID, RAIL_LINE, VEHICLES, WORLD,
-} from "./config.js";
+// main.js — game state, input and the Three.js animation loop
+import { CITIES, CITY_BY_ID, RAIL_LINE, VEHICLES } from "./config.js";
 import { clamp, lerp, dist, makeRng, TAU } from "./utils.js";
-import {
-  drawTerrain, drawRoads, drawRails, drawScenery, drawCities,
-  CITY_RADIUS, roadSegs, railSegs,
-} from "./world.js";
+import { CITY_RADIUS, roadSegs, railSegs } from "./world.js";
 import { Vehicle } from "./vehicles.js";
 import { UI } from "./ui.js";
 import { GameAudio } from "./audio.js";
+import { GameScene3D } from "./scene3d.js";
 
 const canvas = document.getElementById("game");
-const ctx = canvas.getContext("2d");
 const ui = new UI();
 const audio = new GameAudio();
+let scene3d = null;
 
 const game = {
   vehicle: null,
@@ -32,11 +28,7 @@ const game = {
 let state = "loading"; // loading | menu | playing | paused | won
 let selected = null;
 let mapOpen = false;
-let cssW = window.innerWidth;
-let cssH = window.innerHeight;
-let dpr = 1;
 let lastFrame = 0;
-const camera = { x: CITY_BY_ID.chennai.x, y: CITY_BY_ID.chennai.y, zoom: 1 };
 const keys = new Set();
 const touchInput = { up: false, down: false, left: false, right: false };
 const isTouch = window.matchMedia?.("(pointer: coarse)").matches || navigator.maxTouchPoints > 0;
@@ -65,20 +57,6 @@ function makePickups(kind) {
   return result;
 }
 
-// ---------- helpers ----------
-function computeZoom() {
-  return clamp(Math.min(cssW / 1100, cssH / 760), 0.62, 1.18);
-}
-
-function resize() {
-  cssW = window.innerWidth;
-  cssH = window.innerHeight;
-  dpr = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = Math.max(1, Math.round(cssW * dpr));
-  canvas.height = Math.max(1, Math.round(cssH * dpr));
-  camera.zoom = computeZoom();
-}
-
 function saveBest() {
   try {
     const old = Number(localStorage.getItem("tn-transport-best") || 0);
@@ -103,9 +81,10 @@ function startGame(kind) {
   game.mission = kind === "train"
     ? "சென்னை → கன்னியாகுமரி · Follow the rail line"
     : "தமிழ்நாட்டின் அனைத்து நகரங்களையும் அடைவோம் · Visit every city";
-  camera.x = kind === "train" ? CITY_BY_ID.chennai.x : game.vehicle.x;
-  camera.y = kind === "train" ? CITY_BY_ID.chennai.y : game.vehicle.y;
-  camera.zoom = computeZoom();
+  if (scene3d) {
+    scene3d.syncPlayer(game.vehicle);
+    scene3d.cameraSnap = true;
+  }
   mapOpen = false;
   state = "playing";
   ui.showGame();
@@ -120,6 +99,10 @@ function changeVehicle() {
   game.vehicle = null;
   mapOpen = false;
   audio.stopEngine();
+  if (scene3d) {
+    scene3d.syncPlayer(null);
+    scene3d.cameraSnap = true;
+  }
   ui.setTouchVisible(false);
   ui.showMenu();
 }
@@ -158,7 +141,6 @@ function update(dt) {
   game.score += Math.abs(v.speed) * dt * 0.018;
   audio.setEngine(Math.abs(v.speed) / v.spec.maxSpeed, v.spec.id, true);
 
-  // Pickups are placed on the road/rail so they are useful without a separate mission system.
   for (const p of game.pickups) {
     if (p.collected || dist(v.x, v.y, p.x, p.y) > p.r) continue;
     p.collected = true;
@@ -212,160 +194,38 @@ function update(dt) {
 
   if (game.visited.has("kanyakumari") && remaining.length === 0) finishGame();
 
-  // A short rescue prevents a fuel-empty run from becoming a soft lock.
   if (v.fuel <= 0 && Math.abs(v.speed) < 8) {
     game.rescueTimer += dt;
     if (game.rescueTimer > 4) rescue();
   } else game.rescueTimer = 0;
 
-  updateCamera(dt);
   ui.updateHUD(game);
 }
 
-function updateCamera(dt) {
-  const v = game.vehicle;
-  if (!v) return;
-  const look = clamp(Math.abs(v.speed) * 0.32, 0, 125);
-  const tx = v.x + Math.cos(v.angle) * look;
-  const ty = v.y + Math.sin(v.angle) * look;
-  const k = 1 - Math.exp(-dt * 4.8);
-  camera.x = lerp(camera.x, tx, k);
-  camera.y = lerp(camera.y, ty, k);
-  const halfW = cssW / (2 * camera.zoom), halfH = cssH / (2 * camera.zoom);
-  camera.x = WORLD.w > halfW * 2 ? clamp(camera.x, halfW, WORLD.w - halfW) : WORLD.w / 2;
-  camera.y = WORLD.h > halfH * 2 ? clamp(camera.y, halfH, WORLD.h - halfH) : WORLD.h / 2;
-}
-
 // ---------- rendering ----------
-function roundedRect(context, x, y, w, h, r) {
-  r = Math.min(r, w / 2, h / 2);
-  context.beginPath();
-  context.moveTo(x + r, y);
-  context.arcTo(x + w, y, x + w, y + h, r);
-  context.arcTo(x + w, y + h, x, y + h, r);
-  context.arcTo(x, y + h, x, y, r);
-  context.arcTo(x, y, x + w, y, r);
-  context.closePath();
-}
-
-function drawPickups(context, now, view) {
-  for (const p of game.pickups) {
-    if (p.collected || p.x < view.x - 60 || p.x > view.x + view.w + 60 || p.y < view.y - 60 || p.y > view.y + view.h + 60) continue;
-    const pulse = 1 + Math.sin(now / 260 + p.phase) * 0.12;
-    context.save();
-    context.translate(p.x, p.y);
-    context.scale(pulse, pulse);
-    context.fillStyle = p.type === "fuel" ? "rgba(244,196,48,.22)" : "rgba(255,255,255,.18)";
-    context.beginPath(); context.arc(0, 0, 31, 0, TAU); context.fill();
-    context.strokeStyle = p.type === "fuel" ? "#f4c430" : "#fff";
-    context.lineWidth = 3; context.setLineDash([7, 6]);
-    context.beginPath(); context.arc(0, 0, 25, 0, TAU); context.stroke(); context.setLineDash([]);
-    if (p.type === "fuel") {
-      context.fillStyle = "#f4c430"; roundedRect(context, -11, -15, 22, 29, 4); context.fill();
-      context.fillStyle = "#16263f"; context.fillRect(-5, -20, 10, 6);
-      context.fillStyle = "#fff"; context.fillRect(-2, -9, 4, 15); context.fillRect(-7, -4, 14, 4);
-    } else {
-      context.rotate(Math.PI / 4);
-      context.fillStyle = game.vehicle?.spec.id === "train" ? "#f4c430" : "#fff";
-      context.fillRect(-12, -12, 24, 24);
-      context.fillStyle = "#c1272d"; context.fillRect(-3, -12, 6, 24);
-    }
-    context.restore();
-  }
-}
-
-function drawPlayer(context) {
-  const v = game.vehicle;
-  if (!v) return;
-  if (v.kind === "road") {
-    context.save();
-    context.translate(v.x, v.y);
-    context.rotate(v.angle);
-    v.drawBody(context, true);
-    context.restore();
-    return;
-  }
-  const poses = v.poses();
-  for (let i = poses.length - 1; i >= 0; i--) {
-    const p = poses[i];
-    context.save();
-    context.translate(p.x, p.y);
-    context.rotate(p.angle);
-    v.drawBody(context, i === 0);
-    context.restore();
-  }
-}
-
-function drawNextMarker(context, now) {
-  if (!game.vehicle || state !== "playing") return;
-  const remaining = game.required.filter((id) => !game.visited.has(id));
-  if (!remaining.length) return;
-  let next = CITY_BY_ID[remaining[0]], best = Infinity;
-  for (const id of remaining) {
-    const c = CITY_BY_ID[id];
-    const d = dist(game.vehicle.x, game.vehicle.y, c.x, c.y);
-    if (d < best) { next = c; best = d; }
-  }
-  context.save();
-  context.translate(next.x, next.y);
-  context.strokeStyle = "rgba(244,196,48,.8)";
-  context.lineWidth = 4; context.setLineDash([18, 14]);
-  context.lineDashOffset = -now / 45;
-  context.beginPath(); context.arc(0, 0, 92 + Math.sin(now / 300) * 7, 0, TAU); context.stroke();
-  context.setLineDash([]);
-  context.fillStyle = "#f4c430"; context.font = "700 18px Rajdhani, sans-serif";
-  context.textAlign = "center"; context.fillText("NEXT", 0, -105);
-  context.restore();
-}
-
-function render(now) {
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, cssW, cssH);
-  ctx.fillStyle = "#0b1f3a";
-  ctx.fillRect(0, 0, cssW, cssH);
-
-  const zoom = camera.zoom;
-  const view = {
-    x: camera.x - cssW / (2 * zoom) - 100,
-    y: camera.y - cssH / (2 * zoom) - 100,
-    w: cssW / zoom + 200,
-    h: cssH / zoom + 200,
-  };
-  ctx.save();
-  ctx.translate(cssW / 2, cssH / 2);
-  ctx.scale(zoom, zoom);
-  ctx.translate(-camera.x, -camera.y);
-  ctx.beginPath(); ctx.rect(0, 0, WORLD.w, WORLD.h); ctx.clip();
-  drawTerrain(ctx, view);
-  drawScenery(ctx, view);
-  drawCities(ctx, view, now, game.visited, false);
-  drawRoads(ctx, view);
-  drawRails(ctx, view);
-  drawCities(ctx, view, now, game.visited, true);
-  drawPickups(ctx, now, view);
-  drawNextMarker(ctx, now);
-  drawPlayer(ctx);
-  ctx.restore();
-
-  // A subtle frame makes the canvas feel like a game rather than a bare map.
-  const vignette = ctx.createRadialGradient(cssW / 2, cssH / 2, Math.min(cssW, cssH) * 0.25, cssW / 2, cssH / 2, Math.max(cssW, cssH) * 0.72);
-  vignette.addColorStop(0, "rgba(0,0,0,0)");
-  vignette.addColorStop(1, "rgba(3,10,22,.24)");
-  ctx.fillStyle = vignette; ctx.fillRect(0, 0, cssW, cssH);
-
-  if (game.vehicle) {
-    ui.drawSpeedo(game.vehicle);
-    ui.drawMinimap(game.vehicle, game.visited, false);
-    if (mapOpen) ui.drawMinimap(game.vehicle, game.visited, true);
-  }
-}
-
 function loop(now) {
   const dt = lastFrame ? Math.min((now - lastFrame) / 1000, 0.05) : 0;
   lastFrame = now;
   if (state === "playing" && !mapOpen) update(dt);
-  render(now);
+  if (scene3d) {
+    try {
+      scene3d.render(game, dt, state);
+      if (game.vehicle) {
+        ui.drawSpeedo(game.vehicle);
+        ui.drawMinimap(game.vehicle, game.visited, false);
+        if (mapOpen) ui.drawMinimap(game.vehicle, game.visited, true);
+      }
+    } catch (err) {
+      console.error(err);
+      ui.showError("The 3D renderer could not continue. Please reload.");
+      return;
+    }
+  }
   requestAnimationFrame(loop);
+}
+
+function resize() {
+  scene3d?.resize();
 }
 
 // ---------- input ----------
@@ -464,16 +324,31 @@ document.addEventListener("visibilitychange", () => {
 });
 
 // ---------- boot ----------
-try {
-  resize();
-  ui.buildVehicleGrid((kind) => { selected = kind; });
-  ui.setMuted(false);
-  // Let the loading card paint once, then reveal the vehicle selection.
-  setTimeout(() => {
-    if (state === "loading") { state = "menu"; ui.showMenu(); }
-  }, 350);
-  requestAnimationFrame(loop);
-} catch (err) {
-  console.error(err);
-  ui.showError("Unable to start the game. Please reload.");
+async function boot() {
+  try {
+    // Canvas textures are created after the local fonts are ready, so Tamil
+    // labels never fall back to missing glyphs on offline devices.
+    if (document.fonts) {
+      await Promise.all([
+        document.fonts.load('400 16px "Noto Sans Tamil"'),
+        document.fonts.load('600 16px "Noto Sans Tamil"'),
+        document.fonts.load('700 16px "Noto Sans Tamil"'),
+        document.fonts.load('500 16px "Rajdhani"'),
+        document.fonts.load('600 16px "Rajdhani"'),
+        document.fonts.load('700 16px "Rajdhani"'),
+      ]);
+    }
+    ui.buildVehicleGrid((kind) => { selected = kind; });
+    ui.setMuted(false);
+    scene3d = new GameScene3D(canvas);
+    resize();
+    setTimeout(() => {
+      if (state === "loading") { state = "menu"; ui.showMenu(); }
+    }, 350);
+    requestAnimationFrame(loop);
+  } catch (err) {
+    console.error(err);
+    ui.showError("Unable to start the 3D game. Please use a WebGL-capable browser and reload.");
+  }
 }
+boot();
